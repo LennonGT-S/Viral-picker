@@ -1,14 +1,18 @@
-"""Best recent Shorts from faceless psychology and awakening channels."""
+"""Discovers trending faceless-style Shorts on psychology, discipline and awakening."""
 import json, os, re, datetime as dt
-from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
 KEY = os.environ["YT_API_KEY"]
-# add or remove channel handles here
-HANDLES = ["Psych2go", "PsychLoopTV", "MindDisciplineAnimation", "UnseenSelfStories",
-           "apexpsychologyyt", "PhilosophiesforLife", "brainosophic",
-           "HiddenHumanNature-f6r", "easyactually"]
+QUERIES = [
+    "psychology animation", "stickman psychology", "stickman self improvement", "discipline animation",
+    "stoicism animation", "human behavior explained animation", "self awareness animation",
+    "dark psychology facts", "mindset animated story", "awakening consciousness animation",
+]
+BLOCKED = []  # channel names to skip, e.g. ["Some Face Channel"]
+FACELESS = re.compile(r"animat|stick ?(man|figure)|faceless|illustrat|cartoon|doodle|whiteboard|narrat|stoic|facts", re.I)
+PREACHY = re.compile(r"jesus|god says|god is telling|god message", re.I)
+DAYS, WANT, PER_CHANNEL = 14, 30, 2
 
 COMMON = re.compile(r"\b(the|you|your|of|how|why|is|and|when|what|this|that|with|are|to|for|my)\b", re.I)
 
@@ -31,28 +35,48 @@ def seconds(iso):
     return sum(int(v or 0) * s for v, s in zip(m.groups(), (3600, 60, 1))) if m else 9999
 
 now = dt.datetime.now(dt.timezone.utc)
-channels = []
-for handle in HANDLES:
-    found = api("channels", part="snippet,contentDetails", forHandle=handle).get("items")
-    if not found:
-        print("Not found:", handle)
-        continue
-    uploads = found[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    try:
-        items = api("playlistItems", part="contentDetails", playlistId=uploads, maxResults=50)["items"]
-    except HTTPError as e:
-        print("Skipped:", handle, e.code)
-        continue
-    ids = ",".join(i["contentDetails"]["videoId"] for i in items)
-    videos = []
-    for v in api("videos", part="snippet,contentDetails,statistics", id=ids)["items"] if ids else []:
-        posted = dt.datetime.fromisoformat(v["snippet"]["publishedAt"].replace("Z", "+00:00"))
-        age, length = (now - posted).total_seconds() / 86400, seconds(v["contentDetails"]["duration"])
-        if age <= 14 and 0 < length <= 120 and english(v["snippet"]):
-            videos.append({"id": v["id"], "title": v["snippet"]["title"], "secs": length,
-                           "per_day": round(int(v["statistics"].get("viewCount", 0)) / max(age, 1))})
-    videos.sort(key=lambda x: -x["per_day"])
-    channels.append({"name": found[0]["snippet"]["title"], "handle": handle, "videos": videos[:3]})
+since = (now - dt.timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+ids = []
+for q in QUERIES:
+    res = api("search", part="id", type="video", q=q, maxResults=50, order="viewCount",
+              videoDuration="short", publishedAfter=since, relevanceLanguage="en")
+    ids += [i["id"]["videoId"] for i in res["items"]]
+ids = list(dict.fromkeys(ids))
 
-json.dump(channels, open("channels.json", "w"))
-print(len(channels), "channels listed")
+found = []
+for n in range(0, len(ids), 50):
+    found += api("videos", part="snippet,contentDetails,statistics", id=",".join(ids[n:n + 50]))["items"]
+
+info = {}
+channel_ids = list(dict.fromkeys(v["snippet"]["channelId"] for v in found))
+for n in range(0, len(channel_ids), 50):
+    for c in api("channels", part="snippet", id=",".join(channel_ids[n:n + 50]), maxResults=50).get("items", []):
+        info[c["id"]] = c["snippet"]
+
+videos = []
+for v in found:
+    s, length = v["snippet"], seconds(v["contentDetails"]["duration"])
+    c = info.get(s["channelId"])
+    if not c or not 0 < length <= 120 or not english(s) or PREACHY.search(s["title"]) or c["title"] in BLOCKED:
+        continue
+    clues = " ".join([s["title"], s.get("description", ""), " ".join(s.get("tags", [])),
+                      c["title"], c.get("description", "")])
+    if not FACELESS.search(clues):
+        continue
+    age = max((now - dt.datetime.fromisoformat(s["publishedAt"].replace("Z", "+00:00"))).total_seconds() / 86400, 1)
+    videos.append({"id": v["id"], "title": s["title"], "secs": length, "channel": s["channelId"],
+                   "per_day": round(int(v["statistics"].get("viewCount", 0)) / age)})
+
+channels, total = {}, 0
+for v in sorted(videos, key=lambda x: -x["per_day"]):
+    if total == WANT:
+        break
+    cid = v.pop("channel")
+    c = channels.setdefault(cid, {"name": info[cid]["title"],
+                                  "handle": info[cid].get("customUrl", "").lstrip("@"), "videos": []})
+    if len(c["videos"]) < PER_CHANNEL:
+        c["videos"].append(v)
+        total += 1
+
+json.dump(list(channels.values()), open("channels.json", "w"))
+print(total, "videos from", len(channels), "channels")

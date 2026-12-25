@@ -1,7 +1,7 @@
 name: weekly-videos
 on:
   schedule:
-    - cron: "0 23 * * 6"   # Sunday 00:00 in Nigeria
+    - cron: "0 23 * * 4"   # Friday 00:00 in Nigeria
   workflow_dispatch:
 permissions:
   contents: write
