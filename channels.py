@@ -1,18 +1,24 @@
 """Discovers trending faceless-style Shorts on psychology, discipline and awakening."""
-import json, os, re, datetime as dt
+import json, os, re, sys, datetime as dt
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
 KEY = os.environ["YT_API_KEY"]
 QUERIES = [
-    "psychology animation", "stickman psychology", "stickman self improvement", "discipline animation",
-    "stoicism animation", "human behavior explained animation", "self awareness animation",
-    "dark psychology facts", "mindset animated story", "awakening consciousness animation",
+    "psychology facts narration", "stoic wisdom", "stoicism life lessons", "discipline motivation voiceover",
+    "life lessons narrated story", "wisdom story", "human behavior psychology facts",
+    "self awareness wisdom", "awakening consciousness narration", "carl jung wisdom",
 ]
 BLOCKED = []  # channel names to skip, e.g. ["Some Face Channel"]
-FACELESS = re.compile(r"animat|stick ?(man|figure)|faceless|illustrat|cartoon|doodle|whiteboard|narrat|stoic|facts", re.I)
+FACELESS = re.compile(r"narrat|voice ?over|faceless|illustrat|ai[ -](art|generated|images?)|cinematic|stoic|wisdom|quotes|facts", re.I)
+STICKMAN = re.compile(r"stick ?(man|men|figure)|doodle|whiteboard|cartoon", re.I)
 PREACHY = re.compile(r"jesus|god says|god is telling|god message", re.I)
 DAYS, WANT, PER_CHANNEL = 14, 30, 2
+STICK_TAB = "stickman" in sys.argv  # "python channels.py stickman" builds the stickman tab
+OUT = "stickman.json" if STICK_TAB else "channels.json"
+if STICK_TAB:
+    QUERIES = ["stickman psychology", "stickman self improvement", "stickman discipline",
+               "stickman life lessons", "stick figure animation motivation", "stickman stoicism"]
 
 COMMON = re.compile(r"\b(the|you|your|of|how|why|is|and|when|what|this|that|with|are|to|for|my)\b", re.I)
 
@@ -61,7 +67,8 @@ for v in found:
         continue
     clues = " ".join([s["title"], s.get("description", ""), " ".join(s.get("tags", [])),
                       c["title"], c.get("description", "")])
-    if not FACELESS.search(clues):
+    stick = bool(STICKMAN.search(clues))
+    if stick != STICK_TAB or not (stick or FACELESS.search(clues)):
         continue
     age = max((now - dt.datetime.fromisoformat(s["publishedAt"].replace("Z", "+00:00"))).total_seconds() / 86400, 1)
     videos.append({"id": v["id"], "title": s["title"], "secs": length, "channel": s["channelId"],
@@ -78,5 +85,5 @@ for v in sorted(videos, key=lambda x: -x["per_day"]):
         c["videos"].append(v)
         total += 1
 
-json.dump(list(channels.values()), open("channels.json", "w"))
+json.dump(list(channels.values()), open(OUT, "w"))
 print(total, "videos from", len(channels), "channels")
