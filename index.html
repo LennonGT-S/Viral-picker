@@ -12,9 +12,13 @@ a{color:inherit;font-weight:600}small{display:block;margin:4px 0;opacity:.75}
 button{font:inherit;padding:6px 12px}
 </style></head><body>
 <h1>This week's videos</h1>
+<nav><button id="t1">Trending</button> <button id="t2">Faceless channels</button></nav>
+<section id="one">
 <p id="info">Loading…</p>
 <button id="all">Copy all links</button>
 <main id="list"></main>
+</section>
+<section id="two" hidden></section>
 <script>
 const link = v => "https://www.youtube.com/watch?v=" + v.id;
 const el = (tag, text) => { const e = document.createElement(tag); if (text) e.textContent = text; return e; };
@@ -27,9 +31,27 @@ fetch("videos.json", {cache: "no-store"}).then(r => r.json()).then(data => {
     img.src = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg"; img.alt = "";
     a.href = link(v); a.target = "_blank";
     b.onclick = () => copy(link(v), b);
-    body.append(a, el("small", `Score ${v.score} · ${v.channel} · ${v.secs}s · ${v.per_day.toLocaleString()} views/day`),
+    body.append(a, el("small", `${v.theme} · Score ${v.score} · ${v.channel} · ${v.secs}s · ${v.per_day.toLocaleString()} views/day`),
       el("small", v.cc ? "Creative Commons: reuse with credit" : "Standard licence: claim or strike risk"), b);
     card.append(img, body); list.append(card);
   }
 }).catch(() => info.textContent = "No list yet. Run the workflow once.");
+const show = n => { one.hidden = n !== 1; two.hidden = n !== 2; t1.disabled = n === 1; t2.disabled = n === 2; };
+t1.onclick = () => show(1); t2.onclick = () => show(2); show(1);
+fetch("channels.json", {cache: "no-store"}).then(r => r.json()).then(channels => {
+  for (const c of channels) {
+    const head = el("h2"), name = el("a", c.name);
+    name.href = "https://www.youtube.com/@" + c.handle; name.target = "_blank";
+    head.append(name); two.append(head);
+    if (!c.videos.length) two.append(el("small", "No English Shorts in the last 14 days"));
+    for (const v of c.videos) {
+      const card = el("article"), img = el("img"), body = el("div"), a = el("a", v.title), b = el("button", "Copy link");
+      img.src = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg"; img.alt = "";
+      a.href = link(v); a.target = "_blank";
+      b.onclick = () => copy(link(v), b);
+      body.append(a, el("small", `${v.secs}s · ${v.per_day.toLocaleString()} views/day`), b);
+      card.append(img, body); two.append(card);
+    }
+  }
+}).catch(() => two.textContent = "No channel list yet. Run the workflow once.");
 </script></body></html>
