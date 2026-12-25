@@ -9,51 +9,36 @@ body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink);max-
 article{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:10px 0}
 img{width:110px;height:82px;object-fit:cover;border-radius:6px}
 a{color:inherit;font-weight:600}small{display:block;margin:4px 0;opacity:.75}
-button{font:inherit;padding:6px 12px}
+button{font:inherit;padding:6px 12px;margin:0 4px 6px 0}
 </style></head><body>
 <h1>This week's videos</h1>
-<nav><button id="t1">Trending</button> <button id="t2">Narrated</button> <button id="t3">Stickman</button></nav>
-<section id="one">
+<nav><button id="people">People</button><button id="faceless">Faceless</button><button id="cartoon">Cartoon and stickman</button></nav>
 <p id="info">Loading…</p>
 <button id="all">Copy all links</button>
 <main id="list"></main>
-</section>
-<section id="two" hidden></section>
-<section id="three" hidden></section>
 <script>
 const link = v => "https://www.youtube.com/watch?v=" + v.id;
 const el = (tag, text) => { const e = document.createElement(tag); if (text) e.textContent = text; return e; };
 const copy = (text, button) => navigator.clipboard.writeText(text).then(() => button.textContent = "Copied");
+const names = ["people", "faceless", "cartoon"];
 fetch("videos.json", {cache: "no-store"}).then(r => r.json()).then(data => {
-  info.textContent = data.videos.length + " videos, picked " + data.date;
-  all.onclick = () => copy(data.videos.map(link).join("\n"), all);
-  for (const v of data.videos) {
-    const card = el("article"), img = el("img"), body = el("div"), a = el("a", v.title), b = el("button", "Copy link");
-    img.src = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg"; img.alt = "";
-    a.href = link(v); a.target = "_blank";
-    b.onclick = () => copy(link(v), b);
-    body.append(a, el("small", `${v.theme} · Score ${v.score} · ${v.channel} · ${v.secs}s · ${v.per_day.toLocaleString()} views/day`),
-      el("small", v.cc ? "Creative Commons: reuse with credit" : "Standard licence: claim or strike risk"), b);
-    card.append(img, body); list.append(card);
-  }
-}).catch(() => info.textContent = "No list yet. Run the workflow once.");
-const show = n => [[one, t1], [two, t2], [three, t3]].forEach(([box, tab], i) => { box.hidden = i !== n - 1; tab.disabled = i === n - 1; });
-t1.onclick = () => show(1); t2.onclick = () => show(2); t3.onclick = () => show(3); show(1);
-const load = (file, box) => fetch(file, {cache: "no-store"}).then(r => r.json()).then(channels => {
-  for (const c of channels) {
-    const head = el("h2"), name = el("a", c.name);
-    name.href = "https://www.youtube.com/@" + c.handle; name.target = "_blank";
-    head.append(name); box.append(head);
-    if (!c.videos.length) box.append(el("small", "No English Shorts in the last 14 days"));
-    for (const v of c.videos) {
+  const show = name => {
+    const videos = data.tabs[name];
+    names.forEach(n => document.getElementById(n).disabled = n === name);
+    info.textContent = videos.length + " trending videos, picked " + data.date;
+    all.textContent = "Copy all links";
+    all.onclick = () => copy(videos.map(link).join("\n"), all);
+    list.replaceChildren();
+    for (const v of videos) {
       const card = el("article"), img = el("img"), body = el("div"), a = el("a", v.title), b = el("button", "Copy link");
       img.src = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg"; img.alt = "";
       a.href = link(v); a.target = "_blank";
       b.onclick = () => copy(link(v), b);
-      body.append(a, el("small", `${v.secs}s · ${v.per_day.toLocaleString()} views/day`), b);
-      card.append(img, body); box.append(card);
+      body.append(a, el("small", `${v.topic} · ${v.channel} · ${v.secs}s · ${v.per_day.toLocaleString()} views/day`), b);
+      card.append(img, body); list.append(card);
     }
-  }
-}).catch(() => box.textContent = "No list yet. Run the workflow once.");
-load("channels.json", two); load("stickman.json", three);
+  };
+  names.forEach(n => document.getElementById(n).onclick = () => show(n));
+  show("people");
+}).catch(() => info.textContent = "No list yet. Run the workflow once.");
 </script></body></html>

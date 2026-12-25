@@ -1,31 +1,27 @@
-"""Picks this week's trending short videos and writes videos.json."""
-import json, math, os, re, datetime as dt
+"""Picks this week's trending short videos for three tabs and writes videos.json."""
+import json, os, re, datetime as dt
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
 KEY = os.environ["YT_API_KEY"]
-BLOCKED = []  # channel names to skip, e.g. ["Some Face Channel"]
-# theme: (places in the list, search words)
-THEMES = {
-    "Discipline": (4, "discipline motivation|self control habits"),
-    "Self-development": (4, "self improvement|how to achieve your goals"),
-    "Awareness": (3, "self awareness|psychology life lessons"),
-    "Faith": (3, "christian motivation|bible wisdom for life"),
+MIN_PER_DAY = 10_000  # trending bar: lower to 5_000 if tabs come out nearly empty
+DAYS = 7
+# topic: (places per tab, search words)
+TOPICS = {
+    "Discipline": (4, "discipline self control"),
+    "Self-awareness": (4, "self awareness"),
+    "Character": (3, "integrity moral lesson"),
+    "Purpose": (3, "purpose perseverance"),
 }
-PASS_SCORE = 40  # lower it if a theme comes up short
-PREACHY = re.compile(r"jesus|god says|god is telling|god message", re.I)  # kept to the Faith places
+TABS = {"people": "speech", "faceless": "wisdom", "cartoon": "animation"}  # extra search word
 
-def score(views_per_day, views, likes, comments):
-    """0-100: speed of views (60), like rate (25), comment rate (15)."""
-    speed = min(max((math.log10(max(views_per_day, 1)) - 3) / 2, 0), 1)  # 1k/day = 0, 100k/day = full
-    liked = min(likes / max(views, 1) / 0.05, 1)
-    talked = min(comments / max(views, 1) / 0.005, 1)
-    return round(60 * speed + 25 * liked + 15 * talked)
-
+CARTOON = re.compile(r"cartoon|animat|stick ?(man|men|figure)|doodle|whiteboard|anime", re.I)
+FACELESS = re.compile(r"faceless|narrat|voice ?over|stoic|wisdom|quotes|ai[ -](art|generated|story)|cinematic", re.I)
+UNWANTED = re.compile(r"dark psychology|manipulat|alpha male|sigma|get rich|millionaire|seduc|sexy|"
+                      r"god says|god is telling|god message|miss your blessing|don'?t skip", re.I)
 COMMON = re.compile(r"\b(the|you|your|of|how|why|is|and|when|what|this|that|with|are|to|for|my)\b", re.I)
 
 def english(s):
-    """YouTube's language tag if set, otherwise guess from the title."""
     if any(c.isalpha() and ord(c) > 0x24F for c in s["title"]):  # non-Latin script
         return False
     lang = s.get("defaultAudioLanguage") or s.get("defaultLanguage")
@@ -42,43 +38,61 @@ def seconds(iso):
     m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso)
     return sum(int(v or 0) * s for v, s in zip(m.groups(), (3600, 60, 1))) if m else 9999
 
+def words(title):
+    return {w for w in re.findall(r"[a-z]{3,}", title.lower()) if not COMMON.fullmatch(w)}
+
+def load(name, default):
+    return json.load(open(name, encoding="utf-8")) if os.path.exists(name) else default
+
 now = dt.datetime.now(dt.timezone.utc)
 today = str(now.date())
-since = (now - dt.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-history = json.load(open("history.json")) if os.path.exists("history.json") else {}
+since = (now - dt.timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+# your corrections: {"Channel name": "people" | "faceless" | "cartoon" | "skip"}
+marks = load("marks.json", {})
+history = load("history.json", {})
 taken = {i for i, day in history.items() if day != today}
-picks = []
 
-theme_of = {}
-for theme, (_, queries) in THEMES.items():
-    for q in queries.split("|"):
-        res = api("search", part="id", type="video", q=q, maxResults=50, order="viewCount",
+topic_of = {}
+for topic, (_, terms) in TOPICS.items():
+    for extra in TABS.values():
+        res = api("search", part="id", type="video", q=f"{terms} {extra}", maxResults=50, order="viewCount",
                   videoDuration="short", publishedAfter=since, relevanceLanguage="en")
         for i in res["items"]:
-            theme_of.setdefault(i["id"]["videoId"], theme)
-ids = [i for i in theme_of if i not in taken]
-pool = []
+            topic_of.setdefault(i["id"]["videoId"], topic)
+
+pool, ids = [], [i for i in topic_of if i not in taken]
 for n in range(0, len(ids), 50):
-    res = api("videos", part="snippet,contentDetails,statistics,status", id=",".join(ids[n:n + 50]))
+    res = api("videos", part="snippet,contentDetails,statistics", id=",".join(ids[n:n + 50]))
     for v in res["items"]:
         s, st, length = v["snippet"], v["statistics"], seconds(v["contentDetails"]["duration"])
-        if not 0 < length <= 120 or s["channelTitle"] in BLOCKED or not english(s):
+        clues = " ".join([s["title"], s.get("description", ""), " ".join(s.get("tags", [])), s["channelTitle"]])
+        if not 0 < length <= 120 or not english(s) or UNWANTED.search(s["title"]):
             continue
         posted = dt.datetime.fromisoformat(s["publishedAt"].replace("Z", "+00:00"))
-        views = int(st.get("viewCount", 0))
+        views, likes = int(st.get("viewCount", 0)), int(st.get("likeCount", 0))
         per_day = round(views / max((now - posted).total_seconds() / 86400, 1))
-        points = score(per_day, views, int(st.get("likeCount", 0)), int(st.get("commentCount", 0)))
-        theme = theme_of[v["id"]]
-        if points >= PASS_SCORE and (theme == "Faith" or not PREACHY.search(s["title"])):
-            pool.append({"id": v["id"], "theme": theme, "title": s["title"], "channel": s["channelTitle"],
-                         "secs": length, "per_day": per_day, "score": points,
-                         "cc": v["status"]["license"] == "creativeCommon"})
-for p in sorted(pool, key=lambda p: -p["score"]):
-    if (sum(x["theme"] == p["theme"] for x in picks) < THEMES[p["theme"]][0]
-            and sum(x["channel"] == p["channel"] for x in picks) < 2):
-        picks.append(p)
-        history[p["id"]] = today
+        if per_day < MIN_PER_DAY or likes < views * 0.01 or int(st.get("commentCount", 0)) < 5:
+            continue
+        guess = "cartoon" if CARTOON.search(clues) else "faceless" if FACELESS.search(clues) else "people"
+        tab = marks.get(s["channelTitle"], guess)
+        if tab in TABS:
+            pool.append({"id": v["id"], "tab": tab, "topic": topic_of[v["id"]], "title": s["title"],
+                         "channel": s["channelTitle"], "secs": length, "per_day": per_day})
 
-json.dump({"date": today, "videos": picks}, open("videos.json", "w"))
+tabs = {name: [] for name in TABS}
+channels, titles = set(), []
+for p in sorted(pool, key=lambda p: -p["per_day"]):
+    chosen = tabs[p["tab"]]
+    w = words(p["title"])
+    copycat = any(len(w & t) > 0.6 * max(len(w | t), 1) for t in titles)
+    if (p["channel"] in channels or copycat
+            or sum(x["topic"] == p["topic"] for x in chosen) >= TOPICS[p["topic"]][0]):
+        continue
+    chosen.append(p)
+    channels.add(p["channel"])
+    titles.append(w)
+    history[p["id"]] = today
+
+json.dump({"date": today, "tabs": tabs}, open("videos.json", "w"))
 json.dump(history, open("history.json", "w"))
-print(len(picks), "videos picked")
+print({name: len(videos) for name, videos in tabs.items()})

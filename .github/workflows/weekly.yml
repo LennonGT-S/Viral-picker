@@ -20,19 +20,13 @@ jobs:
       - run: python update.py
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
-      - run: python channels.py
-        env:
-          YT_API_KEY: ${{ secrets.YT_API_KEY }}
-      - run: python channels.py stickman
-        env:
-          YT_API_KEY: ${{ secrets.YT_API_KEY }}
       - run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add videos.json history.json channels.json stickman.json
+          git add videos.json history.json
           git diff --cached --quiet || git commit -m "Weekly videos"
           git push
-      - run: mkdir site && cp index.html videos.json channels.json stickman.json site/
+      - run: mkdir site && cp index.html videos.json site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
